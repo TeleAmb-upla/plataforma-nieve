@@ -63,7 +63,8 @@
     <h3>Notas</h3>
     <ul>
       <li><b>VIIRS y MODIS:</b> promedio mensual de la cobertura de nieve diaria (producto TAC con reducción de nubes). SCI = días con nieve / días despejados; solo se muestra donde hubo al menos 3 días despejados.</li>
-      <li><b>HLSS30:</b> cobertura de nieve a 30 m (algoritmo LIS sobre HLS), mosaico mensual, en las 6 cuencas de alta resolución.</li>
+      <li><b>Sentinel-2:</b> cobertura de nieve a 20 m (algoritmo LIS), mosaico mensual, en las cuencas donde ya hay escenas procesadas.</li>
+      <li><b>HLSS30:</b> cobertura de nieve a 30 m (algoritmo LIS sobre Landsat y Sentinel-2 armonizados), mosaico mensual, en las cuencas con ese producto.</li>
       <li><b>SWE:</b> equivalente en agua de nieve mensual (Sentinel-1, ERA5, VIIRS y estaciones), con grilla de entrega de 10 m, mostrado a 100 m. Densidad constante de 300 kg/m³.</li>
       <li>Los mapas se cuantizan (16 niveles para SCI, 64 para SWE): el valor del cursor es aproximado. Las series y métricas usan los valores exactos.</li>
       <li>Las fechas disponibles se actualizan con <code>pipeline/actualizar.py</code> (ver README).</li>

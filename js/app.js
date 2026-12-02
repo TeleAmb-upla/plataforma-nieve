@@ -14,8 +14,23 @@ const SIXCOL = ['#1d4f89', '#b5651d', '#3f7d4e', '#8a3b6e', '#5b6770', '#a8892b'
 const state = {prod: 'viirs', ym: null, basin: null, tab: 'resumen', base: 'light', opac: .85, outline: true};
 
 /* ------------------------------------------------------------ utilidades de tiempo */
+function productBasins(p) {
+  if (PR[p].scope === 'all') return P.basins;
+  const ly = P.layers[p] || {};
+  return P.basins.filter(b => ly[b.code] && ly[b.code].months && ly[b.code].months.length);
+}
+function basinAllowed(code) {
+  return productBasins(state.prod).some(b => b.code === code);
+}
+function fillBasinSel() {
+  const list = productBasins(state.prod);
+  if (state.basin && !list.some(b => b.code === state.basin)) state.basin = null;
+  const sel = $('#basinSel');
+  sel.innerHTML = '<option value="">Todas</option>' + list.map(b => `<option value="${b.code}">${b.name}${b.six ? ' · 10 m' : ''}</option>`).join('');
+  sel.value = state.basin || '';
+}
 function months(p) {
-  if (PR[p].scope === 'six' && state.basin && P.layers[p] && P.layers[p][state.basin]) return P.layers[p][state.basin].months;
+  if (PR[p].scope !== 'all' && state.basin && P.layers[p] && P.layers[p][state.basin]) return P.layers[p][state.basin].months;
   return PR[p].months;
 }
 function nearest(list, ym) {
@@ -63,6 +78,7 @@ function setBase(b) {
 function basinStyle(code) {
   const sel = state.basin === code, six = BYCODE[code].six;
   const sat = state.base === 'sat';
+  if (!basinAllowed(code)) return {color: sat ? '#d5d5d5' : '#c4beb6', weight: 0.6, opacity: 0.45, fillOpacity: 0, dashArray: null};
   return {
     color: sel ? '#c0392b' : sat ? '#ffffff' : six ? '#1d4f89' : '#4a5560',
     weight: sel ? 2.6 : six ? 1.5 : .7, opacity: state.outline || sel ? (sel ? 1 : six ? .95 : .6) : 0,
@@ -74,8 +90,8 @@ function initBasins() {
   basinLayer = L.geoJSON(BASINS_GEO, {
     style: f => basinStyle(f.properties.code),
     onEachFeature: (f, l) => {
-      l.on('click', () => selectBasin(f.properties.code, true));
-      l.on('mouseover', () => { hoverCode = f.properties.code; showReadout(); });
+      l.on('click', () => { if (basinAllowed(f.properties.code)) selectBasin(f.properties.code, true); });
+      l.on('mouseover', () => { if (!basinAllowed(f.properties.code)) return; hoverCode = f.properties.code; showReadout(); });
       l.on('mouseout', () => { hoverCode = null; showReadout(); });
     }
   }).addTo(map);
@@ -210,12 +226,13 @@ function togglePlay() {
 function setMonth(ym) { state.ym = ym; refreshMonth(); }
 function setProd(p) {
   state.prod = p;
+  fillBasinSel();
   const L = months(p); state.ym = L.includes(state.ym) ? state.ym : nearest(L, state.ym || L[L.length - 1]);
   $$('#prodTabs button').forEach(b => b.classList.toggle('on', b.dataset.p === p));
   $('#prodSub').textContent = PR[p].sub;
   $('#legTitle').textContent = PR[p].title + ' (' + PR[p].unit + ')';
   $('#legNote').textContent = (p === 'viirs' || p === 'modis') ? 'Gris: sin nieve. Sin color: fuera de la cuenca' : 'Sin color: fuera de la cuenca o sin dato';
-  buildLegend(); refreshMonth(true);
+  buildLegend(); restyleBasins(); refreshMonth(true);
 }
 function selectBasin(code, zoom) {
   state.basin = code; $('#basinSel').value = code || '';
@@ -312,7 +329,7 @@ function updatePanelMonth() {
 function resumenKpis() {
   const p = state.prod, ym = state.ym;
   if (p === 'viirs' || p === 'modis') return sensKpi(S.nac[p], S.clim.nac[p], ym);
-  const rows = SIX.map(c => S[p][c] && S[p][c][ym]).filter(Boolean);
+  const rows = productBasins(p).map(b => S[p][b.code] && S[p][b.code][ym]).filter(Boolean);
   if (!rows.length) return '<div class="empty">Sin datos en este mes.</div>';
   if (p === 'swe') {
     const vol = rows.reduce((a, r) => a + r.vol_hm3, 0), area = rows.reduce((a, r) => a + r.area_nieve, 0);
@@ -321,15 +338,15 @@ function resumenKpis() {
       <div class="kpi"><b>${fmt(area, 0)}</b><small>Área con nieve, km²</small></div></div>`;
   }
   const sci = rows.reduce((a, r) => a + r.sci, 0) / rows.length, cov = rows.reduce((a, r) => a + (r.cobertura || 0), 0) / rows.length;
-  return `<div class="kpis"><div class="kpi"><b>${fmt(sci)} %</b><small>Cobertura de nieve</small></div><div class="kpi"><b>${rows.length} de ${SIX.length}</b><small>Cuencas con dato</small></div>
+  return `<div class="kpis"><div class="kpi"><b>${fmt(sci)} %</b><small>Cobertura de nieve</small></div><div class="kpi"><b>${rows.length} de ${productBasins(p).length}</b><small>Cuencas con dato</small></div>
     <div class="kpi"><b>${fmt(cov, 0)} %</b><small>Superficie con dato</small></div></div>`;
 }
 function rankRows() {
   const p = state.prod, ym = state.ym, i = monthIdx(ym);
   if (p === 'viirs' || p === 'modis') return P.basins.map(b => ({b, v: S.basin[b.id][p].sci[i]})).filter(r => r.v != null);
-  return SIX.map(c => {
-    const r = S[p][c] && S[p][c][ym];
-    return r ? {b: BYCODE[c], v: p === 'swe' ? r.mean : r.sci} : null;
+  return productBasins(p).map(b => {
+    const r = S[p][b.code] && S[p][b.code][ym];
+    return r ? {b, v: p === 'swe' ? r.mean : r.sci} : null;
   }).filter(Boolean);
 }
 function rankHtml() {
@@ -341,7 +358,7 @@ function rankHtml() {
 }
 function renderResumen(el) {
   const p = state.prod, pr = PR[p];
-  const scope = pr.scope === 'all' ? `${P.basins.length} cuencas` : `${SIX.length} cuencas de alta resolución`;
+  const scope = pr.scope === 'all' ? `${P.basins.length} cuencas` : `${productBasins(p).length} cuencas con dato`;
   const capRank = p === 'swe' ? 'SWE medio por cuenca, mm' : 'Cobertura por cuenca, %';
   el.innerHTML = `<h2>${pr.label}</h2><div class="meta">${scope} · ${months(p).length} meses disponibles</div>
     <div id="kpiBox">${resumenKpis()}</div>${chartBox('c1', p === 'swe' ? 'SWE medio, mm' : 'Cobertura de nieve, %')}
@@ -349,8 +366,8 @@ function renderResumen(el) {
   if (p === 'viirs' || p === 'modis') {
     mkChart($('#c1'), S.months, [{label: pr.label, color: '#1d4f89', data: S.nac[p].sci}, climSet(S.clim.nac[p])], {unit: '%', min: 0});
   } else {
-    mkChart($('#c1'), S.months, SIX.filter(c => S[p][c]).map((c, k) => ({label: BYCODE[c].name.replace(/^Río /, ''), color: SIXCOL[k],
-      data: S.months.map(m => S[p][c][m] ? (p === 'swe' ? S[p][c][m].mean : S[p][c][m].sci) : null)})), {unit: p === 'swe' ? 'mm' : '%', min: 0, d: p === 'swe' ? 0 : 1});
+    mkChart($('#c1'), S.months, productBasins(p).filter(b => S[p][b.code]).map((b, k) => ({label: b.name.replace(/^Río /, ''), color: SIXCOL[k % SIXCOL.length],
+      data: S.months.map(m => S[p][b.code][m] ? (p === 'swe' ? S[p][b.code][m].mean : S[p][b.code][m].sci) : null)})), {unit: p === 'swe' ? 'mm' : '%', min: 0, d: p === 'swe' ? 0 : 1});
   }
 }
 
@@ -359,7 +376,7 @@ function cuencaKpis() {
   const b = BYCODE[state.basin], p = state.prod, ym = state.ym;
   if (p === 'viirs' || p === 'modis') return sensKpi(S.basin[b.id][p], S.clim.basin[b.id][p], ym);
   const r = S[p][b.code] && S[p][b.code][ym];
-  if (!r) return `<div class="empty">${S[p][b.code] ? 'Sin dato en este mes.' : 'Esta cuenca no tiene ' + PR[p].label + ' (solo las 6 de alta resolución).'}</div>`;
+  if (!r) return `<div class="empty">${S[p][b.code] ? 'Sin dato en este mes.' : 'Esta cuenca no tiene datos de ' + PR[p].label + '.'}</div>`;
   if (p === 'swe') return `<div class="kpis"><div class="kpi"><b>${fmt(r.mean, 0)}</b><small>SWE medio, mm</small></div><div class="kpi"><b>${fmt(r.vol_hm3, 0)}</b><small>Volumen, hm³</small></div>
     <div class="kpi"><b>${fmt(r.area_nieve, 0)}</b><small>Área con nieve, km²</small></div></div>`;
   return `<div class="kpis"><div class="kpi"><b>${fmt(r.sci)} %</b><small>Cobertura de nieve</small></div><div class="kpi"><b>${fmt(r.cci, 0)} %</b><small>Nubosidad</small></div>
@@ -376,9 +393,13 @@ function renderCuenca(el) {
     el.insertAdjacentHTML('beforeend', chartBox('c2', 'SWE medio, mm'));
     mkChart($('#c2'), S.months, [{label: 'SWE', color: '#6a2f9e', data: S.months.map(m => S.swe[b.code][m] ? S.swe[b.code][m].mean : null)}], {unit: 'mm', min: 0, d: 0});
   }
+  if (S.s2 && S.s2[b.code]) {
+    el.insertAdjacentHTML('beforeend', chartBox('c3', 'Sentinel-2 (20 m), %'));
+    mkChart($('#c3'), S.months, [{label: 'Sentinel-2', color: '#2a6f8f', data: S.months.map(m => S.s2[b.code][m] ? S.s2[b.code][m].sci : null)}], {unit: '%', min: 0});
+  }
   if (S.hls[b.code]) {
-    el.insertAdjacentHTML('beforeend', chartBox('c3', 'HLSS30 (30 m), %'));
-    mkChart($('#c3'), S.months, [{label: 'HLSS30', color: '#3f7d4e', data: S.months.map(m => S.hls[b.code][m] ? S.hls[b.code][m].sci : null)}], {unit: '%', min: 0});
+    el.insertAdjacentHTML('beforeend', chartBox('c4', 'HLSS30 (30 m), %'));
+    mkChart($('#c4'), S.months, [{label: 'HLSS30', color: '#3f7d4e', data: S.months.map(m => S.hls[b.code][m] ? S.hls[b.code][m].sci : null)}], {unit: '%', min: 0});
   }
 }
 
@@ -402,7 +423,7 @@ function renderValid(el) {
 function init() {
   parseHash();
   $('#prodTabs').innerHTML = Object.entries(PR).map(([k, p]) => `<button data-p="${k}">${p.label}</button>`).join('');
-  $('#basinSel').innerHTML = '<option value="">Todas</option>' + P.basins.map(b => `<option value="${b.code}">${b.name}${b.six ? ' · 10 m' : ''}</option>`).join('');
+  fillBasinSel();
   $('#gen').textContent = 'Actualizado ' + P.generado;
   map.fitBounds(CHILE_B); initBasins(); setBase(state.base);
   const L = months(state.prod);

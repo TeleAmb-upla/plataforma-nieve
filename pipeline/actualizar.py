@@ -401,7 +401,7 @@ def sci_month_task(kind, res, a):
                 snow = np.zeros(x.shape, "uint8"); clear = snow.copy(); tot = snow.copy()
             snow += x == 100; clear += (x == 100) | (x == 0); tot += x != 254
         if snow is None:
-            return "hls", f"{code} {ym}", "sin datos"
+            return kind, f"{code} {ym}", "sin datos"
         r = {}
         for k, ar in (("snow", snow), ("clear", clear), ("tot", tot)):
             d = np.zeros(G["shape"], "uint8")
@@ -413,12 +413,30 @@ def sci_month_task(kind, res, a):
         extra = dict(escenas=int((qc.qc == "ok").sum()), dias=int(len(qc)), fuente="diario")
     sci[~G["mask"]] = np.nan
     if not np.isfinite(sci).any():
-        jwrite(ITEMS / f"hls_{code}_{ym}.json", dict(kind="hls", code=code, ym=ym, key=key, vacio=True))
-        return "hls", f"{code} {ym}", "mes sin dato util"
-    size = write_layer(q_sci(sci), pal_sci(), LAYERS / "hls" / f"{code}_{ym}.webp")
+        jwrite(ITEMS / f"{kind}_{code}_{ym}.json", dict(kind=kind, code=code, ym=ym, key=key, vacio=True))
+        return kind, f"{code} {ym}", "mes sin dato util"
+    size = write_layer(q_sci(sci), pal_sci(), LAYERS / kind / f"{code}_{ym}.webp")
     st = _hls_stats(G, sci, cci)
-    jwrite(ITEMS / f"hls_{code}_{ym}.json", dict(kind="hls", code=code, ym=ym, key=key, bounds=G["bounds"], **st, **extra))
-    return "hls", f"{code} {ym}", f"{size / 1024:.0f} KB, {time.time() - t0:.0f}s"
+    jwrite(ITEMS / f"{kind}_{code}_{ym}.json", dict(kind=kind, code=code, ym=ym, key=key, bounds=G["bounds"], **st, **extra))
+    return kind, f"{code} {ym}", f"{size / 1024:.0f} KB, {time.time() - t0:.0f}s"
+
+
+def hls_task(a):
+    return sci_month_task("hls", 0.0005, a)
+
+
+def s2_task(a):
+    return sci_month_task("s2", 0.00018, a)
+
+
+def _plan_sci(kind, items, fn):
+    tasks = []
+    for k, v in items.items():
+        j = jread(ITEMS / f"{kind}_{k[0]}_{k[1]}.json")
+        if j and j.get("key") == v[3] and ((LAYERS / kind / f"{k[0]}_{k[1]}.webp").exists() or j.get("vacio")):
+            continue
+        tasks.append((fn, (k, v)))
+    return tasks
 
 
 def plan_capas():
@@ -428,11 +446,8 @@ def plan_capas():
         if j and j.get("key") == v[2] and (LAYERS / "swe" / f"{k[0]}_{k[1]}.webp").exists():
             continue
         tasks.append((swe_task, (k, v)))
-    for k, v in hls_items().items():
-        j = jread(ITEMS / f"hls_{k[0]}_{k[1]}.json")
-        if j and j.get("key") == v[3] and ((LAYERS / "hls" / f"{k[0]}_{k[1]}.webp").exists() or j.get("vacio")):
-            continue
-        tasks.append((hls_task, (k, v)))
+    tasks += _plan_sci("hls", hls_items(), hls_task)
+    tasks += _plan_sci("s2", s2_items(), s2_task)
     tasks.sort(key=lambda t: t[1][0][1], reverse=True)
     return tasks
 
@@ -488,7 +503,7 @@ def ensamblar():
                 d[j["ym"]] = j
         sens[s] = d
     allm = {m for s in sens for m in sens[s]}
-    allm |= {f.stem[-7:] for pre in ("swe", "hls") for f in ITEMS.glob(f"{pre}_*.json")}       # el eje de tiempo incluye SWE y HLSS30
+    allm |= {f.stem[-7:] for pre in ("swe", "hls", "s2") for f in ITEMS.glob(f"{pre}_*.json")}
     allm = sorted(allm)
     months = [f"{y}-{m:02d}" for y, m in month_range(int(allm[0][:4]), int(allm[0][5:]), int(allm[-1][:4]), int(allm[-1][5:]))]
 
@@ -513,7 +528,7 @@ def ensamblar():
                 mean.append(None); lo.append(None); hi.append(None)
         return dict(mean=mean, lo=lo, hi=hi)
 
-    S = {"months": months, "nac": {}, "basin": {}, "clim": {"nac": {}, "basin": {}}, "swe": {}, "hls": {}}
+    S = {"months": months, "nac": {}, "basin": {}, "clim": {"nac": {}, "basin": {}}, "swe": {}, "hls": {}, "s2": {}}
     for s in sens:
         yrs = {m[:4] for m in sens[s]}
         full = {y for y in yrs if all(f"{y}-{k:02d}" in sens[s] for k in range(1, 13))}      # climatologia: anios completos
@@ -527,19 +542,21 @@ def ensamblar():
 
     # --- una capa por cuenca (VIIRS y MODIS recortados; SWE y HLSS30)
     layers = {s: {code: {"bounds": bnds, "months": sorted(sens[s])} for code, bnds in Bs["basin_bounds"].items()} for s in sens}
-    layers["swe"], layers["hls"] = {}, {}
+    layers["swe"] = {}
     for f in ITEMS.glob("swe_*.json"):
         j = jread(f)
         if not j or j["code"] not in Bs["codes"] or not (LAYERS / "swe" / f"{j['code']}_{j['ym']}.webp").exists():
             continue
         S["swe"].setdefault(j["code"], {})[j["ym"]] = {k: r(j[k]) for k in ("mean", "p95", "max", "area_nieve", "vol_hm3")}
         L = layers["swe"].setdefault(j["code"], {"bounds": j["bounds"], "months": []}); L["months"].append(j["ym"])
-    for f in ITEMS.glob("hls_*.json"):
-        j = jread(f)
-        if not j or j.get("vacio") or j["code"] not in Bs["codes"] or not (LAYERS / "hls" / f"{j['code']}_{j['ym']}.webp").exists():
-            continue
-        S["hls"].setdefault(j["code"], {})[j["ym"]] = {k: r(j.get(k)) for k in ("sci", "cci", "cobertura")} | {"n": j.get("escenas")}
-        L = layers["hls"].setdefault(j["code"], {"bounds": j["bounds"], "months": []}); L["months"].append(j["ym"])
+    for kind in ("hls", "s2"):
+        layers[kind] = {}
+        for f in ITEMS.glob(f"{kind}_*.json"):
+            j = jread(f)
+            if not j or j.get("vacio") or j["code"] not in Bs["codes"] or not (LAYERS / kind / f"{j['code']}_{j['ym']}.webp").exists():
+                continue
+            S[kind].setdefault(j["code"], {})[j["ym"]] = {k: r(j.get(k)) for k in ("sci", "cci", "cobertura")} | {"n": j.get("escenas")}
+            L = layers[kind].setdefault(j["code"], {"bounds": j["bounds"], "months": []}); L["months"].append(j["ym"])
     for k in layers:
         for c in layers[k]:
             layers[k][c]["months"] = sorted(set(layers[k][c]["months"]))
@@ -555,16 +572,19 @@ def ensamblar():
     feats = [{"type": "Feature", "properties": {"id": int(rw.bid), "code": rw.COD_CUEN}, "geometry": _geom(rw.geometry)} for _, rw in gj.iterrows()]
     jsw("basins.js", "BASINS_GEO", {"type": "FeatureCollection", "features": feats})
 
-    sw_m = sorted({m for c in layers["swe"] for m in layers["swe"][c]["months"]})
-    hl_m = sorted({m for c in layers["hls"] for m in layers["hls"][c]["months"]})
+    def month_union(kind):
+        return sorted({m for c in layers[kind] for m in layers[kind][c]["months"]})
+
+    sw_m, hl_m, s2_m = month_union("swe"), month_union("hls"), month_union("s2")
+    sci_prod = {"unit": "%", "vmax": 100, "levels": N_SCI, "pal": css(pal_sci()), "scale": "lin", "title": "Cobertura de nieve (SCI)"}
     P = {"generado": datetime.now().strftime("%Y-%m-%d %H:%M"), "bounds": Bs["bounds"], "months": months, "basins": basins, "layers": layers,
          "products": {
              "viirs": {"label": "VIIRS", "sub": "375 m · Suomi-NPP + NOAA-20", "scope": "all", "months": sorted(sens["viirs"]), "unit": "%", "vmax": 100, "levels": N_SCI,
                        "pal": css(pal_sci(piso=True)), "scale": "lin", "title": "Cobertura de nieve (SCI)"},
              "modis": {"label": "MODIS", "sub": "500 m · Terra + Aqua", "scope": "all", "months": sorted(sens["modis"]), "unit": "%", "vmax": 100, "levels": N_SCI,
                        "pal": css(pal_sci(piso=True)), "scale": "lin", "title": "Cobertura de nieve (SCI)"},
-             "hls": {"label": "HLSS30", "sub": "30 m · Sentinel-2 + Landsat", "scope": "six", "months": hl_m, "unit": "%", "vmax": 100, "levels": N_SCI,
-                     "pal": css(pal_sci()), "scale": "lin", "title": "Cobertura de nieve (SCI)"},
+             "s2": {"label": "Sentinel-2", "sub": "20 m · cobertura de nieve", "scope": "six", "months": s2_m, **sci_prod},
+             "hls": {"label": "HLSS30", "sub": "30 m · Landsat + Sentinel-2", "scope": "six", "months": hl_m, **sci_prod},
              "swe": {"label": "SWE", "sub": "10 m · equivalente en agua", "scope": "six", "months": sw_m, "unit": "mm", "vmax": SWE_VMAX, "levels": N_SWE,
                      "pal": css(pal_swe()), "scale": "sqrt", "title": "Equivalente en agua de nieve"},
          }}
@@ -574,8 +594,10 @@ def ensamblar():
         jsw("val.js", "VAL", build_val())
     except Exception as e:       # noqa: BLE001
         print("validacion no actualizada:", repr(e))
-    print("ensamblado:", {k: len(v["months"]) for k, v in P["products"].items()}, "| SWE", {c: len(v["months"]) for c, v in layers["swe"].items()},
-          "| HLS", {c: len(v["months"]) for c, v in layers["hls"].items()})
+    print("ensamblado:", {k: len(v["months"]) for k, v in P["products"].items()},
+          "| SWE", {c: len(v["months"]) for c, v in layers["swe"].items()},
+          "| HLS", {c: len(v["months"]) for c, v in layers["hls"].items()},
+          "| S2", {c: len(v["months"]) for c, v in layers["s2"].items()})
 
 
 def _geom(geom):
