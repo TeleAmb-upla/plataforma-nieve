@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nieve Chile · FONDEF</title>
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <div class="brand"><b>Nieve Chile</b><span>46 cuencas · FONDEF</span></div>
+    <nav id="prodTabs"></nav>
+    <div class="topright">
+      <span id="baseSeg"><button data-base="light" class="on">Mapa</button><button data-base="sat">Satélite</button></span>
+      <button id="btnNotes" class="link">Notas</button>
+    </div>
+  </header>
+
+  <aside id="left">
+    <div class="blk"><div id="prodSub" class="sub"></div></div>
+    <div class="blk">
+      <div class="lbl" id="legTitle"></div>
+      <div id="legBar"></div>
+      <div id="legTicks"></div>
+      <div class="note" id="legNote"></div>
+    </div>
+    <div class="blk">
+      <label class="ctl"><span>Opacidad</span><input id="opac" type="range" min="20" max="100" value="85"></label>
+      <label class="ctl chk"><input id="outline" type="checkbox" checked><span>Contornos de cuencas</span></label>
+    </div>
+    <div class="blk">
+      <div class="lbl">Cuenca</div>
+      <select id="basinSel"></select>
+    </div>
+    <div class="blk" id="readout"><div class="lbl">Cursor</div><div id="roVal">—</div><div id="roBasin" class="note"></div></div>
+  </aside>
+
+  <main id="map"></main>
+
+  <footer id="time">
+    <button id="btnPrev" title="Mes anterior">‹</button>
+    <button id="btnPlay" title="Reproducir">▶</button>
+    <button id="btnNext" title="Mes siguiente">›</button>
+    <div id="tlWrap"><canvas id="tl"></canvas></div>
+    <div id="monthLabel"></div>
+  </footer>
+
+  <aside id="right">
+    <div class="tabs" id="tabs">
+      <button data-tab="resumen" class="on">Resumen</button>
+      <button data-tab="cuenca">Cuenca</button>
+      <button data-tab="valid">Validación</button>
+    </div>
+    <div id="panel"></div>
+  </aside>
+</div>
+
+<div id="modal" hidden>
+  <div class="sheet">
+    <button id="modalClose" class="link">Cerrar</button>
+    <h3>Notas</h3>
+    <ul>
+      <li><b>VIIRS y MODIS:</b> promedio mensual de la cobertura de nieve diaria (producto TAC con reducción de nubes). SCI = días con nieve / días despejados; solo se muestra donde hubo al menos 3 días despejados.</li>
+      <li><b>HLSS30:</b> cobertura de nieve a 30 m (algoritmo LIS sobre HLS), mosaico mensual, en las 6 cuencas de alta resolución.</li>
+      <li><b>SWE:</b> equivalente en agua de nieve mensual (Sentinel-1, ERA5, VIIRS y estaciones), con grilla de entrega de 10 m, mostrado a 100 m. Densidad constante de 300 kg/m³.</li>
+      <li>Los mapas se cuantizan (16 niveles para SCI, 64 para SWE): el valor del cursor es aproximado. Las series y métricas usan los valores exactos.</li>
+      <li>Las fechas disponibles se actualizan con <code>pipeline/actualizar.py</code> (ver README).</li>
+    </ul>
+    <div id="gen" class="note"></div>
+  </div>
+</div>
+
+<script src="vendor/leaflet.js"></script>
+<script src="vendor/chart.umd.min.js"></script>
+<script src="data/meta.js"></script>
+<script src="data/series.js"></script>
+<script src="data/basins.js"></script>
+<script src="data/val.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
