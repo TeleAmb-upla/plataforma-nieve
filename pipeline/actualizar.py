@@ -46,6 +46,7 @@ for d in (LAYERS, DATA, ITEMS):
     d.mkdir(parents=True, exist_ok=True)
 
 SWE_DIR = BASE / "IT_SWE/results/products/monthly_sd"
+SWE_FROM, SWE_TO = "2025-01", "2026-11"          # hito: solo estos dos anios; el resto no se publica
 HLS_ROOTS = [Path(r"C:\Users\Javier\lis_work\LIS_STAC\HLSS30"), BASE / "IT_HLSS30/LIS_STAC/HLSS30"]
 S2_ROOTS = [Path(r"C:\Users\Javier\lis_work\LIS_STAC\S2"), BASE / "IT_HLSS30/LIS_STAC/S2"]
 HLS_DAILY = BASE / "IT_HLSS30/HLSS30_LIS_054"                       # Aconcagua 2025, serie diaria LIS
@@ -264,6 +265,7 @@ def basin_grid(code, res_base, max_px=3600):
 
 # ------------------------------------------------------------------------------------------- SWE
 def swe_items():
+    """Solo el producto adoptado, y solo entre enero de 2025 y noviembre de 2026."""
     out = {}
     if not SWE_DIR.exists():
         return out
@@ -276,11 +278,14 @@ def swe_items():
             m = pat.match(f.name)
             if not m or m.group(1) not in B_CODES:
                 continue
+            ym = m.group(2)
+            if ym < SWE_FROM or ym > SWE_TO:
+                continue
             f5 = d / f.name.replace("_swe_mm", "_500m_swe_mm")
             st = f.stat()
             if not f5.exists() or now - st.st_mtime < 180 or now - f5.stat().st_mtime < 180:
-                continue                                      # en escritura o incompleto
-            out[(m.group(1), m.group(2))] = (f, f5, f"{st.st_mtime:.0f}|{st.st_size}")
+                continue
+            out[(m.group(1), ym)] = (f, f5, f"{st.st_mtime:.0f}|{st.st_size}")
     return out
 
 
@@ -308,10 +313,14 @@ def swe_task(a):
         poly = B["g"].query("COD_CUEN == @code").to_crs(s.crs).geometry.iloc[0]
         inside = features.geometry_mask([poly], out_shape=b.shape, transform=s.transform, invert=True)
     x = b[np.isfinite(b) & inside]
-    snow = x >= 10
-    rec = dict(kind="swe", code=code, ym=ym, key=key, bounds=G["bounds"], area_km2=float(x.size * pix),
-               mean=float(x.mean()), p95=float(np.percentile(x, 95)), max=float(x.max()),
-               area_nieve=float(snow.sum() * pix), vol_hm3=float(x.sum() * pix * 1e-3))
+    if x.size == 0:
+        rec = dict(kind="swe", code=code, ym=ym, key=key, bounds=G["bounds"], area_km2=0.0,
+                   mean=None, p95=None, max=None, area_nieve=0.0, vol_hm3=0.0)
+    else:
+        snow = x >= 10
+        rec = dict(kind="swe", code=code, ym=ym, key=key, bounds=G["bounds"], area_km2=float(x.size * pix),
+                   mean=float(x.mean()), p95=float(np.percentile(x, 95)), max=float(x.max()),
+                   area_nieve=float(snow.sum() * pix), vol_hm3=float(x.sum() * pix * 1e-3))
     jwrite(ITEMS / f"swe_{code}_{ym}.json", rec)
     return "swe", f"{code} {ym}", f"{size / 1024:.0f} KB, {time.time() - t0:.0f}s"
 
@@ -545,7 +554,9 @@ def ensamblar():
     layers["swe"] = {}
     for f in ITEMS.glob("swe_*.json"):
         j = jread(f)
-        if not j or j["code"] not in Bs["codes"] or not (LAYERS / "swe" / f"{j['code']}_{j['ym']}.webp").exists():
+        if not j or j["code"] not in Bs["codes"] or not (SWE_FROM <= j["ym"] <= SWE_TO):
+            continue
+        if not (LAYERS / "swe" / f"{j['code']}_{j['ym']}.webp").exists():
             continue
         S["swe"].setdefault(j["code"], {})[j["ym"]] = {k: r(j[k]) for k in ("mean", "p95", "max", "area_nieve", "vol_hm3")}
         L = layers["swe"].setdefault(j["code"], {"bounds": j["bounds"], "months": []}); L["months"].append(j["ym"])
@@ -575,7 +586,8 @@ def ensamblar():
     def month_union(kind):
         return sorted({m for c in layers[kind] for m in layers[kind][c]["months"]})
 
-    sw_m, hl_m, s2_m = month_union("swe"), month_union("hls"), month_union("s2")
+    sw_m = [f"{y}-{m:02d}" for y, m in month_range(2025, 1, 2026, 11)]
+    hl_m, s2_m = month_union("hls"), month_union("s2")
     sci_prod = {"unit": "%", "vmax": 100, "levels": N_SCI, "pal": css(pal_sci()), "scale": "lin", "title": "Cobertura de nieve (SCI)"}
     P = {"generado": datetime.now().strftime("%Y-%m-%d %H:%M"), "bounds": Bs["bounds"], "months": months, "basins": basins, "layers": layers,
          "products": {
@@ -585,7 +597,7 @@ def ensamblar():
                        "pal": css(pal_sci(piso=True)), "scale": "lin", "title": "Cobertura de nieve (SCI)"},
              "s2": {"label": "Sentinel-2", "sub": "20 m · cobertura de nieve", "scope": "six", "months": s2_m, **sci_prod},
              "hls": {"label": "HLSS30", "sub": "30 m · Landsat + Sentinel-2", "scope": "six", "months": hl_m, **sci_prod},
-             "swe": {"label": "SWE", "sub": "10 m · equivalente en agua", "scope": "six", "months": sw_m, "unit": "mm", "vmax": SWE_VMAX, "levels": N_SWE,
+             "swe": {"label": "SWE", "sub": "ene 2025 – nov 2026 · 10 m", "scope": "six", "months": sw_m, "unit": "mm", "vmax": SWE_VMAX, "levels": N_SWE,
                      "pal": css(pal_swe()), "scale": "sqrt", "title": "Equivalente en agua de nieve"},
          }}
     jsw("meta.js", "PLAT", P)

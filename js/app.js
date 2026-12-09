@@ -30,8 +30,16 @@ function fillBasinSel() {
   sel.value = state.basin || '';
 }
 function months(p) {
+  if (p === 'swe') return PR.swe.months;   // ene 2025 – nov 2026, aunque un mes todavía no tenga mapa
   if (PR[p].scope !== 'all' && state.basin && P.layers[p] && P.layers[p][state.basin]) return P.layers[p][state.basin].months;
   return PR[p].months;
+}
+function dataMonths(p) {
+  const ly = P.layers[p] || {};
+  const codes = state.basin ? [state.basin] : Object.keys(ly);
+  const s = new Set();
+  codes.forEach(c => ((ly[c] && ly[c].months) || []).forEach(m => s.add(m)));
+  return s;
 }
 function nearest(list, ym) {
   if (!list.length) return null;
@@ -184,7 +192,7 @@ function drawTimeline() {
   const i0 = MIDX[L[0]], i1 = MIDX[L[L.length - 1]], n = i1 - i0 + 1, pad = 4;
   const step = (W - pad * 2) / n, barH = H - 18;
   tlGeom = {i0, i1, n, pad, step};
-  const have = new Set(L);
+  const have = dataMonths(state.prod);
   for (let k = 0; k < n; k++) {
     const ym = S.months[i0 + k], x = pad + k * step;
     tctx.fillStyle = ym === state.ym ? '#1e2730' : have.has(ym) ? '#8fa9c7' : '#e6e3dc';
@@ -228,6 +236,8 @@ function setProd(p) {
   state.prod = p;
   fillBasinSel();
   const L = months(p); state.ym = L.includes(state.ym) ? state.ym : nearest(L, state.ym || L[L.length - 1]);
+  const have = dataMonths(p);
+  if (have.size && !have.has(state.ym)) state.ym = nearest([...have], state.ym);
   $$('#prodTabs button').forEach(b => b.classList.toggle('on', b.dataset.p === p));
   $('#prodSub').textContent = PR[p].sub;
   $('#legTitle').textContent = PR[p].title + ' (' + PR[p].unit + ')';
@@ -366,8 +376,9 @@ function renderResumen(el) {
   if (p === 'viirs' || p === 'modis') {
     mkChart($('#c1'), S.months, [{label: pr.label, color: '#1d4f89', data: S.nac[p].sci}, climSet(S.clim.nac[p])], {unit: '%', min: 0});
   } else {
-    mkChart($('#c1'), S.months, productBasins(p).filter(b => S[p][b.code]).map((b, k) => ({label: b.name.replace(/^Río /, ''), color: SIXCOL[k % SIXCOL.length],
-      data: S.months.map(m => S[p][b.code][m] ? (p === 'swe' ? S[p][b.code][m].mean : S[p][b.code][m].sci) : null)})), {unit: p === 'swe' ? 'mm' : '%', min: 0, d: p === 'swe' ? 0 : 1});
+    const axis = p === 'swe' ? months(p) : S.months;
+    mkChart($('#c1'), axis, productBasins(p).filter(b => S[p][b.code]).map((b, k) => ({label: b.name.replace(/^Río /, ''), color: SIXCOL[k % SIXCOL.length],
+      data: axis.map(m => S[p][b.code][m] ? (p === 'swe' ? S[p][b.code][m].mean : S[p][b.code][m].sci) : null)})), {unit: p === 'swe' ? 'mm' : '%', min: 0, d: p === 'swe' ? 0 : 1});
   }
 }
 
@@ -391,7 +402,8 @@ function renderCuenca(el) {
     climSet(S.clim.basin[b.id].viirs)], {unit: '%', min: 0});
   if (S.swe[b.code]) {
     el.insertAdjacentHTML('beforeend', chartBox('c2', 'SWE medio, mm'));
-    mkChart($('#c2'), S.months, [{label: 'SWE', color: '#6a2f9e', data: S.months.map(m => S.swe[b.code][m] ? S.swe[b.code][m].mean : null)}], {unit: 'mm', min: 0, d: 0});
+    const sweAxis = months('swe');
+    mkChart($('#c2'), sweAxis, [{label: 'SWE', color: '#6a2f9e', data: sweAxis.map(m => S.swe[b.code][m] ? S.swe[b.code][m].mean : null)}], {unit: 'mm', min: 0, d: 0});
   }
   if (S.s2 && S.s2[b.code]) {
     el.insertAdjacentHTML('beforeend', chartBox('c3', 'Sentinel-2 (20 m), %'));
