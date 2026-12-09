@@ -46,7 +46,7 @@ for d in (LAYERS, DATA, ITEMS):
     d.mkdir(parents=True, exist_ok=True)
 
 SWE_DIR = BASE / "IT_SWE/results/products/monthly_sd"
-SWE_FROM, SWE_TO = "2025-01", "2026-11"          # hito: solo estos dos anios; el resto no se publica
+SWE_FROM, SWE_TO = "2025-01", "2025-12"          # hito: solo 2025 publicado; 2026 se suma cuando el calculo termine
 HLS_ROOTS = [Path(r"C:\Users\Javier\lis_work\LIS_STAC\HLSS30"), BASE / "IT_HLSS30/LIS_STAC/HLSS30"]
 S2_ROOTS = [Path(r"C:\Users\Javier\lis_work\LIS_STAC\S2"), BASE / "IT_HLSS30/LIS_STAC/S2"]
 HLS_DAILY = BASE / "IT_HLSS30/HLSS30_LIS_054"                       # Aconcagua 2025, serie diaria LIS
@@ -265,7 +265,7 @@ def basin_grid(code, res_base, max_px=3600):
 
 # ------------------------------------------------------------------------------------------- SWE
 def swe_items():
-    """Solo el producto adoptado, y solo entre enero de 2025 y noviembre de 2026."""
+    """Solo el producto adoptado, y solo entre enero y diciembre de 2025."""
     out = {}
     if not SWE_DIR.exists():
         return out
@@ -586,7 +586,7 @@ def ensamblar():
     def month_union(kind):
         return sorted({m for c in layers[kind] for m in layers[kind][c]["months"]})
 
-    sw_m = [f"{y}-{m:02d}" for y, m in month_range(2025, 1, 2026, 11)]
+    sw_m = [f"{y}-{m:02d}" for y, m in month_range(2025, 1, 2025, 12)]
     hl_m, s2_m = month_union("hls"), month_union("s2")
     sci_prod = {"unit": "%", "vmax": 100, "levels": N_SCI, "pal": css(pal_sci()), "scale": "lin", "title": "Cobertura de nieve (SCI)"}
     P = {"generado": datetime.now().strftime("%Y-%m-%d %H:%M"), "bounds": Bs["bounds"], "months": months, "basins": basins, "layers": layers,
@@ -597,7 +597,7 @@ def ensamblar():
                        "pal": css(pal_sci(piso=True)), "scale": "lin", "title": "Cobertura de nieve (SCI)"},
              "s2": {"label": "Sentinel-2", "sub": "20 m · cobertura de nieve", "scope": "six", "months": s2_m, **sci_prod},
              "hls": {"label": "HLSS30", "sub": "30 m · Landsat + Sentinel-2", "scope": "six", "months": hl_m, **sci_prod},
-             "swe": {"label": "SWE", "sub": "ene 2025 – nov 2026 · 10 m", "scope": "six", "months": sw_m, "unit": "mm", "vmax": SWE_VMAX, "levels": N_SWE,
+             "swe": {"label": "SWE", "sub": "ene – dic 2025 · 10 m", "scope": "six", "months": sw_m, "unit": "mm", "vmax": SWE_VMAX, "levels": N_SWE,
                      "pal": css(pal_swe()), "scale": "sqrt", "title": "Equivalente en agua de nieve"},
          }}
     jsw("meta.js", "PLAT", P)

@@ -44,7 +44,7 @@ function fillBasinSel() {
   sel.value = state.basin || '';
 }
 function months(p) {
-  if (p === 'swe') return PR.swe.months;   // ene 2025 – nov 2026, aunque un mes todavía no tenga mapa
+  if (p === 'swe') return PR.swe.months;   // ene – dic 2025
   if (PR[p].scope !== 'all' && state.basin && P.layers[p] && P.layers[p][state.basin]) return P.layers[p][state.basin].months;
   return PR[p].months;
 }
