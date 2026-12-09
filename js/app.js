@@ -3,15 +3,29 @@
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+const MESL = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const mlab = ym => ym ? `${MES[+ym.slice(5) - 1]} ${ym.slice(0, 4)}` : '—';
+const mlong = ym => ym ? `${MESL[+ym.slice(5) - 1]} ${ym.slice(0, 4)}` : '—';
 const fmt = (v, d = 1) => v == null || !isFinite(v) ? '—' : (+v).toLocaleString('es-CL', {minimumFractionDigits: d, maximumFractionDigits: d});
 const S = SERIES, P = PLAT, PR = P.products;
 const MIDX = Object.fromEntries(S.months.map((m, i) => [m, i]));
 const BYCODE = Object.fromEntries(P.basins.map(b => [b.code, b]));
 const BYID = Object.fromEntries(P.basins.map(b => [b.id, b]));
 const SIX = P.basins.filter(b => b.six).map(b => b.code);
-const SIXCOL = ['#1d4f89', '#b5651d', '#3f7d4e', '#8a3b6e', '#5b6770', '#a8892b'];
-const state = {prod: 'viirs', ym: null, basin: null, tab: 'resumen', base: 'light', opac: .85, outline: true};
+const SIXCOL = ['#003050', '#c8622e', '#3f8f5a', '#8a3b6e', '#20a0b4', '#b08a1e'];
+const state = {prod: 'viirs', ym: null, basin: null, tab: 'resumen', base: 'light', opac: .85, outline: true, speed: 450};
+const INFO = {
+  viirs: {title: 'Cobertura de nieve · VIIRS', res: '375 m', sat: 'Suomi-NPP y NOAA-20', area: 'Todo Chile (46 cuencas)',
+    desc: 'Porcentaje de días del mes en que cada lugar estuvo cubierto de nieve, observado desde satélite.'},
+  modis: {title: 'Cobertura de nieve · MODIS', res: '500 m', sat: 'Terra y Aqua', area: 'Todo Chile (46 cuencas)',
+    desc: 'Porcentaje de días del mes en que cada lugar estuvo cubierto de nieve. Es la serie más larga, desde el año 2000.'},
+  s2: {title: 'Cobertura de nieve · Sentinel-2', res: '20 m', sat: 'Sentinel-2', area: '6 cuencas de alta resolución',
+    desc: 'Cobertura de nieve con mucho más detalle espacial, en las seis cuencas de estudio.'},
+  hls: {title: 'Cobertura de nieve · HLSS30', res: '30 m', sat: 'Landsat y Sentinel-2 armonizados', area: '6 cuencas de alta resolución',
+    desc: 'Cobertura de nieve combinando Landsat y Sentinel-2, en las seis cuencas de estudio.'},
+  swe: {title: 'Agua en la nieve (SWE)', res: '10 m (mostrado a 100 m)', sat: 'Sentinel-1, VIIRS y ERA5', area: '6 cuencas de alta resolución',
+    desc: 'Cuánta agua hay guardada en la nieve: los milímetros de agua que se liberarían si toda la nieve se derritiera.'}
+};
 
 /* ------------------------------------------------------------ utilidades de tiempo */
 function productBasins(p) {
@@ -88,7 +102,7 @@ function basinStyle(code) {
   const sat = state.base === 'sat';
   if (!basinAllowed(code)) return {color: sat ? '#d5d5d5' : '#c4beb6', weight: 0.6, opacity: 0.45, fillOpacity: 0, dashArray: null};
   return {
-    color: sel ? '#c0392b' : sat ? '#ffffff' : six ? '#1d4f89' : '#4a5560',
+    color: sel ? '#c8622e' : sat ? '#ffffff' : six ? '#003050' : '#4a5560',
     weight: sel ? 2.6 : six ? 1.5 : .7, opacity: state.outline || sel ? (sel ? 1 : six ? .95 : .6) : 0,
     dashArray: six && !sel ? '4 3' : null, fillOpacity: 0
   };
@@ -116,6 +130,12 @@ function layerList() {
 }
 function updateLayers() {
   const my = ++token, specs = layerList();
+  const em = $('#mapEmpty');
+  em.hidden = specs.length > 0;
+  if (!specs.length) {
+    const b = state.basin && BYCODE[state.basin];
+    em.innerHTML = `<b>Sin mapa para ${mlong(state.ym)}</b>Todavía no hay ${state.prod === 'swe' ? 'SWE' : 'datos'}${b ? ' de ' + b.name : ''} para este mes. Los meses en celeste de la línea de tiempo sí tienen mapa.`;
+  }
   let left = specs.length;
   const done = [];
   const swap = () => {
@@ -183,51 +203,104 @@ map.on('mouseout', () => { lastLL = null; showReadout(); });
 /* ------------------------------------------------------------ linea de tiempo */
 const tl = $('#tl'), tctx = tl.getContext('2d');
 let tlGeom = null;
+const TL = {on: '#20b0c0', off: '#dfe6ea', cur: '#003050', txt: '#5d7180', yr: '#0f2a3d'};
+let tlHover = null;
+function rrect(x, y, w, h, r) {
+  if (!(w > 0 && h > 0)) return;
+  r = Math.max(0, Math.min(r, w / 2, h / 2));
+  tctx.beginPath(); tctx.moveTo(x + r, y); tctx.arcTo(x + w, y, x + w, y + h, r); tctx.arcTo(x + w, y + h, x, y + h, r);
+  tctx.arcTo(x, y + h, x, y, r); tctx.arcTo(x, y, x + w, y, r); tctx.closePath(); tctx.fill();
+}
 function drawTimeline() {
   const dpr = window.devicePixelRatio || 1, W = tl.clientWidth, H = tl.clientHeight;
   tl.width = W * dpr; tl.height = H * dpr; tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   tctx.clearRect(0, 0, W, H);
   const L = months(state.prod);
-  if (!L.length) return;
-  const i0 = MIDX[L[0]], i1 = MIDX[L[L.length - 1]], n = i1 - i0 + 1, pad = 4;
-  const step = (W - pad * 2) / n, barH = H - 18;
+  if (!L.length || W < 20 || H < 24) return;
+  const i0 = MIDX[L[0]], i1 = MIDX[L[L.length - 1]], n = i1 - i0 + 1, pad = 2;
+  const step = (W - pad * 2) / n, labH = 16, barTop = 6, barH = H - labH - barTop - 2;
   tlGeom = {i0, i1, n, pad, step};
-  const have = dataMonths(state.prod);
+  const have = dataMonths(state.prod), gap = step > 6 ? 2 : step > 2.5 ? 1 : 0, bw = Math.max(step - gap, .8);
   for (let k = 0; k < n; k++) {
-    const ym = S.months[i0 + k], x = pad + k * step;
-    tctx.fillStyle = ym === state.ym ? '#1e2730' : have.has(ym) ? '#8fa9c7' : '#e6e3dc';
-    const h = ym === state.ym ? barH : have.has(ym) ? barH * .62 : 5;
-    tctx.fillRect(x, 2 + barH - h, Math.max(step - (step > 3 ? 1 : .3), .8), h);
+    const ym = S.months[i0 + k], x = pad + k * step, cur = ym === state.ym, ok = have.has(ym);
+    tctx.fillStyle = cur ? TL.cur : ok ? TL.on : TL.off;
+    tctx.globalAlpha = cur || k === tlHover ? 1 : ok ? .75 : 1;
+    const h = cur ? barH + 4 : ok ? barH : barH * .45;
+    rrect(x, barTop + barH - h + (cur ? -2 : 0), bw, h, step > 6 ? 3 : 1);
   }
-  tctx.fillStyle = '#6a737d'; tctx.font = '10.5px "Segoe UI", sans-serif'; tctx.textBaseline = 'top';
-  const yrs = new Set(S.months.slice(i0, i1 + 1).map(m => m.slice(0, 4)));
-  const every = Math.max(1, Math.ceil(yrs.size / ((W - 40) / 44)));
-  [...yrs].forEach((y, j) => {
-    if (j % every) return;
-    const k = S.months.indexOf(y + '-01') - i0; const x = pad + Math.max(k, 0) * step;
-    tctx.fillRect(x, H - 15, 1, 4); tctx.fillText(y, x + 3, H - 14);
-  });
+  tctx.globalAlpha = 1;
+  tctx.font = '11px "Segoe UI", sans-serif'; tctx.textBaseline = 'top';
+  const yrs = [...new Set(S.months.slice(i0, i1 + 1).map(m => m.slice(0, 4)))];
+  const yW = 34, every = Math.max(1, Math.ceil(yrs.length * yW / Math.max(W - 20, 1)));
+  const ly = H - labH + 2;
+  if (step >= 14) {                                         // pocos meses: inicial de cada mes y año en enero
+    for (let k = 0; k < n; k++) {
+      const ym = S.months[i0 + k], x = k === 0 ? pad : pad + k * step + bw / 2;
+      tctx.textAlign = k === 0 ? 'left' : 'center'; tctx.fillStyle = ym === state.ym ? TL.cur : TL.txt;
+      tctx.fillText(ym.endsWith('-01') || k === 0 ? ym.slice(0, 4) : MES[+ym.slice(5) - 1][0].toUpperCase(), x, ly);
+    }
+  } else {
+    yrs.forEach((y, j) => {
+      if (j % every) return;
+      const k = Math.max(S.months.indexOf(y + '-01') - i0, 0), x = pad + k * step;
+      if (x + 3 + tctx.measureText(y).width > W) return;
+      tctx.fillStyle = TL.off; tctx.fillRect(x, ly - 2, 1, labH);
+      tctx.textAlign = 'left'; tctx.fillStyle = TL.yr; tctx.fillText(y, x + 3, ly);
+    });
+  }
+  tctx.textAlign = 'left';
+}
+function tlIndex(ev) {
+  const r = tl.getBoundingClientRect(), k = Math.floor((ev.clientX - r.left - tlGeom.pad) / tlGeom.step);
+  return Math.min(tlGeom.n - 1, Math.max(0, k));
 }
 function tlPick(ev) {
   if (!tlGeom) return;
-  const r = tl.getBoundingClientRect(), k = Math.floor((ev.clientX - r.left - tlGeom.pad) / tlGeom.step);
-  const ym = S.months[Math.min(tlGeom.i1, Math.max(tlGeom.i0, tlGeom.i0 + k))];
-  setMonth(nearest(months(state.prod), ym));
+  setMonth(S.months[tlGeom.i0 + tlIndex(ev)]);
 }
-tl.addEventListener('pointerdown', ev => { tl.setPointerCapture(ev.pointerId); tlPick(ev); tl.onpointermove = tlPick; });
+function tlTip(ev) {
+  const tip = $('#tlTip');
+  if (!tlGeom || !ev) { tip.hidden = true; tlHover = null; drawTimeline(); return; }
+  const k = tlIndex(ev), ym = S.months[tlGeom.i0 + k];
+  tlHover = k;
+  tip.textContent = mlong(ym) + (dataMonths(state.prod).has(ym) ? '' : ' · sin mapa');
+  tip.style.left = (tlGeom.pad + (k + .5) * tlGeom.step) + 'px'; tip.hidden = false;
+  drawTimeline();
+}
+tl.addEventListener('pointerdown', ev => { stopPlay(); tl.setPointerCapture(ev.pointerId); tlPick(ev); tl.onpointermove = e => { tlPick(e); tlTip(e); }; });
 tl.addEventListener('pointerup', () => { tl.onpointermove = null; });
+tl.addEventListener('pointermove', ev => { if (!tl.onpointermove) tlTip(ev); });
+tl.addEventListener('pointerleave', () => tlTip(null));
+function navList() {                                         // se recorre solo lo que tiene mapa
+  const have = dataMonths(state.prod), L = months(state.prod);
+  const l = have.size ? L.filter(m => have.has(m)) : L;
+  return l.length ? l : L;
+}
 function step(d) {
-  const L = months(state.prod), i = L.indexOf(state.ym);
-  if (i < 0) return false;
-  const j = i + d; if (j < 0 || j >= L.length) return false;
-  setMonth(L[j]); return true;
+  const L = navList(), i = L.indexOf(state.ym), t = MIDX[state.ym];
+  const next = i >= 0 ? L[i + d] : d > 0 ? L.find(m => MIDX[m] > t) : [...L].reverse().find(m => MIDX[m] < t);
+  if (!next) return false;
+  setMonth(next); return true;
 }
 let timer = null;
-function togglePlay() {
-  if (timer) { clearInterval(timer); timer = null; $('#btnPlay').textContent = '▶'; return; }
-  $('#btnPlay').textContent = '❚❚';
-  if (months(state.prod).indexOf(state.ym) === months(state.prod).length - 1) setMonth(months(state.prod)[0]);
-  timer = setInterval(() => { if (!step(1)) togglePlay(); }, 450);
+function stopPlay() {
+  if (!timer) return;
+  clearInterval(timer); timer = null;
+  const b = $('#btnPlay'); b.classList.remove('on'); b.title = 'Reproducir los meses en secuencia (barra espaciadora)'; b.setAttribute('aria-label', 'Reproducir');
+}
+function startPlay() {
+  const L = navList();
+  if (L.indexOf(state.ym) >= L.length - 1) setMonth(L[0]);
+  const b = $('#btnPlay'); b.classList.add('on'); b.title = 'Pausar (barra espaciadora)'; b.setAttribute('aria-label', 'Pausar');
+  timer = setInterval(() => { if (!step(1)) stopPlay(); }, state.speed);
+}
+function togglePlay() { if (timer) stopPlay(); else startPlay(); }
+const SPEEDS = [[900, 'lenta'], [450, 'normal'], [180, 'rápida']];
+function cycleSpeed() {
+  const k = (SPEEDS.findIndex(s => s[0] === state.speed) + 1) % SPEEDS.length;
+  state.speed = SPEEDS[k][0];
+  $('#btnSpeed').innerHTML = `Velocidad: <b>${SPEEDS[k][1]}</b>`;
+  if (timer) { stopPlay(); startPlay(); }
 }
 
 /* ------------------------------------------------------------ estado -> vista */
@@ -239,9 +312,13 @@ function setProd(p) {
   const have = dataMonths(p);
   if (have.size && !have.has(state.ym)) state.ym = nearest([...have], state.ym);
   $$('#prodTabs button').forEach(b => b.classList.toggle('on', b.dataset.p === p));
-  $('#prodSub').textContent = PR[p].sub;
-  $('#legTitle').textContent = PR[p].title + ' (' + PR[p].unit + ')';
-  $('#legNote').textContent = (p === 'viirs' || p === 'modis') ? 'Gris: sin nieve. Sin color: fuera de la cuenca' : 'Sin color: fuera de la cuenca o sin dato';
+  const inf = INFO[p] || {title: PR[p].label, desc: ''}, L2 = months(p);
+  $('#prodTitle').textContent = inf.title;
+  $('#prodDesc').textContent = inf.desc;
+  $('#prodFacts').innerHTML = `<dl class="facts"><dt>Período</dt><dd>${mlab(L2[0])} – ${mlab(L2[L2.length - 1])}</dd>
+    <dt>Detalle</dt><dd>${inf.res || ''}</dd><dt>Área</dt><dd>${inf.area || ''}</dd><dt>Fuente</dt><dd>${inf.sat || ''}</dd></dl>`;
+  $('#legTitle').textContent = (p === 'swe' ? 'Agua en la nieve' : 'Cobertura de nieve') + ' (' + PR[p].unit + ')';
+  $('#legNote').textContent = (p === 'viirs' || p === 'modis') ? 'Gris: sin nieve. Sin color: fuera de las cuencas.' : 'Sin color: fuera de la cuenca o sin dato.';
   buildLegend(); restyleBasins(); refreshMonth(true);
 }
 function selectBasin(code, zoom) {
@@ -258,7 +335,9 @@ function selectBasin(code, zoom) {
 }
 function syncTabs() { $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === state.tab)); }
 function refreshMonth(full) {
-  $('#monthLabel').textContent = mlab(state.ym);
+  $('#monthLabel').textContent = mlong(state.ym);
+  const b = state.basin && BYCODE[state.basin];
+  $('#mapBadge').innerHTML = `<b>${mlong(state.ym)}</b><span>${(INFO[state.prod] || {}).title || PR[state.prod].label}${b ? ' · ' + b.name : ''}</span>`;
   drawTimeline(); updateLayers(); writeHash();
   if (full) renderPanel(); else updatePanelMonth();
 }
@@ -272,7 +351,7 @@ function buildLegend() {
 
 /* ------------------------------------------------------------ paneles */
 Chart.defaults.font.family = '"Segoe UI", system-ui, sans-serif';
-Chart.defaults.font.size = 11; Chart.defaults.color = '#6a737d'; Chart.defaults.borderColor = '#e4e1da';
+Chart.defaults.font.size = 11; Chart.defaults.color = '#5d7180'; Chart.defaults.borderColor = '#e6edf1';
 let charts = [];
 const markPlugin = {
   id: 'mark', afterDatasetsDraw(c) {
@@ -283,7 +362,7 @@ const markPlugin = {
 };
 function mkChart(el, labels, sets, o = {}) {
   const base = sets.some(s => !s.dash) ? sets.filter(s => !s.dash) : sets;   // la climatologia no alarga el eje
-  const idx = base.flatMap(s => s.data.map((v, i) => v == null ? null : i)).filter(i => i != null);
+  const idx = o.full ? [] : base.flatMap(s => s.data.map((v, i) => v == null ? null : i)).filter(i => i != null);
   const a = idx.length ? Math.max(0, Math.min(...idx) - 1) : 0, b = idx.length ? Math.min(labels.length - 1, Math.max(...idx) + 1) : labels.length - 1;
   const lab = labels.slice(a, b + 1), yrs = new Set(lab.map(m => m.slice(0, 4))), ev = Math.max(1, Math.ceil(yrs.size / 6));
   const sparse = sets.every(s => s.data.filter(v => v != null).length < 40);
@@ -374,11 +453,11 @@ function renderResumen(el) {
     <div id="kpiBox">${resumenKpis()}</div>${chartBox('c1', p === 'swe' ? 'SWE medio, mm' : 'Cobertura de nieve, %')}
     <div class="cap">${capRank}</div><div id="rankBox">${rankHtml()}</div>`;
   if (p === 'viirs' || p === 'modis') {
-    mkChart($('#c1'), S.months, [{label: pr.label, color: '#1d4f89', data: S.nac[p].sci}, climSet(S.clim.nac[p])], {unit: '%', min: 0});
+    mkChart($('#c1'), S.months, [{label: pr.label, color: '#003050', data: S.nac[p].sci}, climSet(S.clim.nac[p])], {unit: '%', min: 0});
   } else {
     const axis = p === 'swe' ? months(p) : S.months;
     mkChart($('#c1'), axis, productBasins(p).filter(b => S[p][b.code]).map((b, k) => ({label: b.name.replace(/^Río /, ''), color: SIXCOL[k % SIXCOL.length],
-      data: axis.map(m => S[p][b.code][m] ? (p === 'swe' ? S[p][b.code][m].mean : S[p][b.code][m].sci) : null)})), {unit: p === 'swe' ? 'mm' : '%', min: 0, d: p === 'swe' ? 0 : 1});
+      data: axis.map(m => S[p][b.code][m] ? (p === 'swe' ? S[p][b.code][m].mean : S[p][b.code][m].sci) : null)})), {unit: p === 'swe' ? 'mm' : '%', min: 0, d: p === 'swe' ? 0 : 1, full: p === 'swe'});
   }
 }
 
@@ -398,12 +477,12 @@ function renderCuenca(el) {
   const b = BYCODE[state.basin];
   el.innerHTML = `<h2>${b.name}</h2><div class="meta">${b.region} · ${fmt(b.area, 0)} km² · cód. ${b.code}</div><div id="kpiBox">${cuencaKpis()}</div>
     ${chartBox('c1', 'Cobertura de nieve (SCI), %')}`;
-  mkChart($('#c1'), S.months, [{label: 'VIIRS', color: '#1d4f89', data: S.basin[b.id].viirs.sci}, {label: 'MODIS', color: '#b5651d', data: S.basin[b.id].modis.sci},
+  mkChart($('#c1'), S.months, [{label: 'VIIRS', color: '#003050', data: S.basin[b.id].viirs.sci}, {label: 'MODIS', color: '#c8622e', data: S.basin[b.id].modis.sci},
     climSet(S.clim.basin[b.id].viirs)], {unit: '%', min: 0});
   if (S.swe[b.code]) {
     el.insertAdjacentHTML('beforeend', chartBox('c2', 'SWE medio, mm'));
     const sweAxis = months('swe');
-    mkChart($('#c2'), sweAxis, [{label: 'SWE', color: '#6a2f9e', data: sweAxis.map(m => S.swe[b.code][m] ? S.swe[b.code][m].mean : null)}], {unit: 'mm', min: 0, d: 0});
+    mkChart($('#c2'), sweAxis, [{label: 'SWE', color: '#6a2f9e', data: sweAxis.map(m => S.swe[b.code][m] ? S.swe[b.code][m].mean : null)}], {unit: 'mm', min: 0, d: 0, full: true});
   }
   if (S.s2 && S.s2[b.code]) {
     el.insertAdjacentHTML('beforeend', chartBox('c3', 'Sentinel-2 (20 m), %'));
@@ -434,7 +513,8 @@ function renderValid(el) {
 /* ------------------------------------------------------------ arranque */
 function init() {
   parseHash();
-  $('#prodTabs').innerHTML = Object.entries(PR).map(([k, p]) => `<button data-p="${k}">${p.label}</button>`).join('');
+  const tag = {viirs: '375 m', modis: '500 m', s2: '20 m', hls: '30 m', swe: 'agua · 10 m'};
+  $('#prodTabs').innerHTML = Object.entries(PR).map(([k, p]) => `<button data-p="${k}" title="${(INFO[k] || {}).desc || ''}">${p.label}<small>${tag[k] || ''}</small></button>`).join('');
   fillBasinSel();
   $('#gen').textContent = 'Actualizado ' + P.generado;
   map.fitBounds(CHILE_B); initBasins(); setBase(state.base);
@@ -447,14 +527,16 @@ function init() {
   $('#basinSel').onchange = e => selectBasin(e.target.value || null, true);
   $('#opac').oninput = e => { state.opac = e.target.value / 100; overlays.forEach(o => o.ov.setOpacity(state.opac)); };
   $('#outline').onchange = e => { state.outline = e.target.checked; restyleBasins(); };
-  $('#btnPrev').onclick = () => step(-1); $('#btnNext').onclick = () => step(1); $('#btnPlay').onclick = togglePlay;
+  $('#btnPrev').onclick = () => { stopPlay(); step(-1); }; $('#btnNext').onclick = () => { stopPlay(); step(1); }; $('#btnPlay').onclick = togglePlay;
+  $('#btnSpeed').onclick = cycleSpeed;
   $('#panel').onclick = e => { const tr = e.target.closest('tr[data-code]'); if (tr) selectBasin(tr.dataset.code, true); };
   $('#btnNotes').onclick = () => { $('#modal').hidden = false; };
   $('#modalClose').onclick = () => { $('#modal').hidden = true; };
   $('#modal').onclick = e => { if (e.target.id === 'modal') $('#modal').hidden = true; };
   document.addEventListener('keydown', e => {
     if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
-    if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight') step(1); else if (e.key === ' ') { e.preventDefault(); togglePlay(); }
+    if (e.key === 'ArrowLeft') { stopPlay(); step(-1); } else if (e.key === 'ArrowRight') { stopPlay(); step(1); } else if (e.key === ' ') { e.preventDefault(); togglePlay(); }
+    else if (e.key === 'Escape') $('#modal').hidden = true;
   });
   window.addEventListener('resize', () => { drawTimeline(); map.invalidateSize(); });
   setProd(state.prod);
