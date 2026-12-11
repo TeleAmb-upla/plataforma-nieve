@@ -534,7 +534,8 @@ function renderValid(el) {
 function init() {
   parseHash();
   const tag = {viirs: '375 m', modis: '500 m', s2: '20 m', hls: '30 m', swe: 'agua · 10 m'};
-  $('#prodTabs').innerHTML = Object.entries(PR).map(([k, p]) => `<button data-p="${k}" title="${(INFO[k] || {}).desc || ''}">${p.label}<small>${tag[k] || ''}</small></button>`).join('');
+  const ORDER = ['swe', 's2', 'hls', 'viirs', 'modis'];         // de mayor a menor resolución espacial
+  $('#prodTabs').innerHTML = Object.entries(PR).sort(([a], [b]) => ORDER.indexOf(a) - ORDER.indexOf(b)).map(([k, p]) => `<button data-p="${k}" title="${(INFO[k] || {}).desc || ''}">${p.label}<small>${tag[k] || ''}</small></button>`).join('');
   fillBasinSel();
   $('#gen').textContent = 'Actualizado ' + P.generado;
   map.fitBounds(CHILE_B); initBasins(); setBase(state.base);
