@@ -54,6 +54,7 @@ HLS_QC = BASE / "IT_HLSS30/analisis_054_2025/diario_054_2025.csv"
 RES_DIR = BASE / "Hito_Plataforma_Web" / "validacion" / "resultados"
 
 N_SCI, N_SWE, SWE_VMAX = 11, 64, 800.0       # SCI en pasos de 10 %; SWE con escala raiz cuadrada
+LITE_KINDS, LITE_PX = {"s2", "hls", "swe"}, 1200
 MIN_DAYS = 10                    # un mes se publica si tiene al menos 10 dias con mosaico
 MIN_CLEAR = 3                    # SCI mensual solo donde hubo >= 3 dias despejados
 
@@ -100,8 +101,18 @@ def write_layer(idx, pal, path: Path):
     full = np.vstack([[0, 0, 0, 0], pal]).astype("uint8")
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.stem + ".tmp.webp")
-    Image.fromarray(full[idx], "RGBA").save(tmp, "WEBP", lossless=True, quality=100, method=6)
+    im = Image.fromarray(full[idx], "RGBA")
+    im.save(tmp, "WEBP", lossless=True, quality=100, method=6)
     tmp.replace(path)
+    if path.parent.name in LITE_KINDS:          # version liviana para «Todas» y la reproduccion (limite de GitHub Pages)
+        s = min(1.0, LITE_PX / max(im.size))
+        if s < 1:
+            im = im.resize((max(1, round(im.width * s)), max(1, round(im.height * s))), Image.NEAREST)
+        lite = path.parent / "lite" / path.name
+        lite.parent.mkdir(exist_ok=True)
+        tmp = lite.with_name(lite.stem + ".tmp.webp")
+        im.save(tmp, "WEBP", lossless=True, quality=100, method=4)
+        tmp.replace(lite)
     return path.stat().st_size
 
 

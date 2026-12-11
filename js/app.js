@@ -120,15 +120,24 @@ function initBasins() {
 }
 
 /* capas raster: se precargan y luego se intercambian (sin parpadeo) */
-function layerList() {
-  const p = state.prod, ym = state.ym;
+const LITE = new Set(['s2', 'hls', 'swe']);
+// GitHub Pages bloquea la IP si se piden muchas imágenes grandes seguidas: en «Todas» y al reproducir se usa la versión liviana
+function layerUrl(p, c, ym) {
+  const lite = LITE.has(p) && (!state.basin || timer);
+  return `layers/${p}/${lite ? 'lite/' : ''}${c}_${ym}.webp`;
+}
+function layerList(ym = state.ym) {
+  const p = state.prod;
   let entries = Object.entries(P.layers[p] || {}).filter(([, ly]) => ly.months.includes(ym));
   if (state.basin) entries = entries.filter(([c]) => c === state.basin);   // una cuenca: solo su imagen
-  if (entries.length) return entries.map(([c, ly]) => ({url: `layers/${p}/${c}_${ym}.webp`, b: ly.bounds, code: c}));
+  if (entries.length) return entries.map(([c, ly]) => ({url: layerUrl(p, c, ym), b: ly.bounds, code: c}));
   if (PR[p].scope === 'all' && months(p).includes(ym)) return [{url: `layers/${p}/${ym}.webp`, b: P.bounds, code: null}];
   return [];
 }
+let layersReady = Promise.resolve();
 function updateLayers() {
+  let ready;
+  layersReady = new Promise(r => { ready = r; });
   const my = ++token, specs = layerList();
   const em = $('#mapEmpty');
   em.hidden = specs.length > 0;
@@ -139,6 +148,7 @@ function updateLayers() {
   let left = specs.length;
   const done = [];
   const swap = () => {
+    ready();
     if (my !== token) return;
     overlays.forEach(o => map.removeLayer(o.ov));
     overlays = done.map(d => ({...d, ov: L.imageOverlay(d.img.src, d.b, {opacity: state.opac, pane: 'rasters', className: 'ras'}).addTo(map)}));
@@ -150,9 +160,11 @@ function updateLayers() {
     img.onload = img.onerror = ev => { if (ev.type === 'load') done.push({...s, img}); if (--left === 0) swap(); };
     img.src = s.url;
   });
-  // precarga del mes siguiente
-  const ml = months(state.prod), i = ml.indexOf(state.ym);
-  if (state.basin && i >= 0 && i < ml.length - 1) new Image().src = `layers/${state.prod}/${state.basin}_${ml[i + 1]}.webp`;
+  // durante la reproducción se precarga solo el mes siguiente
+  if (timer) {
+    const L2 = navList(), i = L2.indexOf(state.ym);
+    if (i >= 0 && i < L2.length - 1) layerList(L2[i + 1]).forEach(s => { new Image().src = s.url; });
+  }
 }
 map.on('zoomend', () => $('#map').classList.toggle('px', map.getZoom() >= 9));
 
@@ -285,14 +297,22 @@ function step(d) {
 let timer = null;
 function stopPlay() {
   if (!timer) return;
-  clearInterval(timer); timer = null;
+  clearTimeout(timer); timer = null;
   const b = $('#btnPlay'); b.classList.remove('on'); b.title = 'Reproducir los meses en secuencia (barra espaciadora)'; b.setAttribute('aria-label', 'Reproducir');
+  if (state.basin && LITE.has(state.prod)) updateLayers();   // al pausar, la cuenca vuelve a resolución completa
 }
 function startPlay() {
   const L = navList();
+  timer = -1;
   if (L.indexOf(state.ym) >= L.length - 1) setMonth(L[0]);
   const b = $('#btnPlay'); b.classList.add('on'); b.title = 'Pausar (barra espaciadora)'; b.setAttribute('aria-label', 'Pausar');
-  timer = setInterval(() => { if (!step(1)) stopPlay(); }, state.speed);
+  const tick = () => {                                      // avanza solo cuando el mes actual ya se dibujó
+    if (!timer) return;
+    if (!step(1)) { stopPlay(); return; }
+    Promise.race([layersReady, new Promise(r => setTimeout(r, 5000))])
+      .then(() => { if (timer) timer = setTimeout(tick, state.speed); });
+  };
+  timer = setTimeout(tick, state.speed);
 }
 function togglePlay() { if (timer) stopPlay(); else startPlay(); }
 const SPEEDS = [[900, 'lenta'], [450, 'normal'], [180, 'rápida']];
@@ -521,10 +541,10 @@ function init() {
   const L = months(state.prod);
   state.ym = L.includes(state.ym) ? state.ym : nearest(L, state.ym || L[L.length - 1]);
   if (!MIDX[state.ym]) state.ym = L[L.length - 1];
-  $('#prodTabs').onclick = e => { const b = e.target.closest('button'); if (b) setProd(b.dataset.p); };
+  $('#prodTabs').onclick = e => { const b = e.target.closest('button'); if (b) { setProd(b.dataset.p); if (!state.basin) fitProduct(); } };
   $('#tabs').onclick = e => { const b = e.target.closest('button'); if (b) { state.tab = b.dataset.tab; renderPanel(); writeHash(); } };
   $('#baseSeg').onclick = e => { const b = e.target.closest('button'); if (b) { setBase(b.dataset.base); writeHash(); } };
-  $('#basinSel').onchange = e => selectBasin(e.target.value || null, true);
+  $('#basinSel').onchange = e => { selectBasin(e.target.value || null, true); if (!state.basin) fitProduct(); };
   $('#opac').oninput = e => { state.opac = e.target.value / 100; overlays.forEach(o => o.ov.setOpacity(state.opac)); };
   $('#outline').onchange = e => { state.outline = e.target.checked; restyleBasins(); };
   $('#btnPrev').onclick = () => { stopPlay(); step(-1); }; $('#btnNext').onclick = () => { stopPlay(); step(1); }; $('#btnPlay').onclick = togglePlay;
@@ -540,6 +560,12 @@ function init() {
   });
   window.addEventListener('resize', () => { drawTimeline(); map.invalidateSize(); });
   setProd(state.prod);
-  if (state.basin) selectBasin(state.basin, true);
+  if (state.basin) selectBasin(state.basin, true); else fitProduct();
+}
+// las 6 cuencas de alta resolución se ven diminutas a escala de Chile: se encuadra su extensión
+function fitProduct() {
+  const ly = Object.values(P.layers[state.prod] || {});
+  if (PR[state.prod].scope === 'all' || !ly.length) { map.fitBounds(CHILE_B); return; }
+  map.fitBounds(L.latLngBounds(ly.flatMap(l => l.bounds)), {padding: [20, 20]});
 }
 init();
