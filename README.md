@@ -3,7 +3,7 @@
 Sitio estático (sin base de datos) con los promedios mensuales de **VIIRS**, **MODIS**, **Sentinel-2**, **HLSS30** y **SWE** para las **46 cuencas** de `../cuencas_nivales_46.csv`. VIIRS y MODIS cubren las 46. Sentinel-2, HLSS30 y SWE solo las cuencas con producto calculado.
 
 ## Abrir
-`iniciar_plataforma.bat` (o `python servidor.py`) y abrir <http://127.0.0.1:8765/>. El mapa base requiere internet.
+La carpeta es un sitio estático: se puede abrir en local o subir a GitHub Pages, igual que los demás proyectos. Para probarla, `iniciar_plataforma.bat` (o `python servidor.py`) y abrir <http://127.0.0.1:8765/>. El mapa base requiere internet.
 
 Enlace directo: `#p=swe&m=2025-07&b=057&t=cuenca` (`p` = viirs, modis, s2, hls, swe; `t` = resumen, cuenca, valid; `base` = light, sat).
 

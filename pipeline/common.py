@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 from rasterio.transform import from_origin
 
-BASE = Path(r"\\172.16.86.177\Public\proyectos_github\FONDEF_IT")
+BASE = Path(__file__).resolve().parents[3]        # carpeta FONDEF_IT; no depende de la IP del servidor
 SITE = BASE / "Hito_Plataforma_Web" / "plataforma"
 CACHE = Path(os.environ.get("PLAT_CACHE", r"C:\Users\Javier\tmp_hito\plat_cache"))   # temporales locales (rapido)
 CACHE.mkdir(parents=True, exist_ok=True)

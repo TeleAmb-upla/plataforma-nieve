@@ -46,7 +46,11 @@ for d in (LAYERS, DATA, ITEMS):
     d.mkdir(parents=True, exist_ok=True)
 
 SWE_DIR = BASE / "IT_SWE/results/products/monthly_sd"
-SWE_FROM, SWE_TO = "2025-01", "2026-11"          # hito: ene 2025 – nov 2026
+SWE_FROM, SWE_TO = "2017-01", "2026-11"          # serie Sentinel-1; se publica lo que exista dentro de este rango
+# Los mapas anteriores a 2025 escritos antes de esta fecha tienen huecos falsos en 0 mm (celdas ERA5 sin temperatura,
+# corregido en produce_pbs_fsca_s1_maps.py). Elqui no se ve afectado. Al regenerarlos entran solos.
+SWE_FIX = datetime(2026, 12, 11, 10, 0).timestamp()
+SWE_SIN_HUECOS = {"043"}
 HLS_ROOTS = [Path(r"C:\Users\Javier\lis_work\LIS_STAC\HLSS30"), BASE / "IT_HLSS30/LIS_STAC/HLSS30"]
 S2_ROOTS = [Path(r"C:\Users\Javier\lis_work\LIS_STAC\S2"), BASE / "IT_HLSS30/LIS_STAC/S2"]
 HLS_DAILY = BASE / "IT_HLSS30/HLSS30_LIS_054"                       # Aconcagua 2025, serie diaria LIS
@@ -54,6 +58,7 @@ HLS_QC = BASE / "IT_HLSS30/analisis_054_2025/diario_054_2025.csv"
 RES_DIR = BASE / "Hito_Plataforma_Web" / "validacion" / "resultados"
 
 N_SCI, N_SWE, SWE_VMAX = 11, 64, 800.0       # SCI en pasos de 10 %; SWE con escala raiz cuadrada
+SWE_VIS_MIN = 5.0                               # mm; bajo este valor el mapa no pinta nieve
 LITE_KINDS, LITE_PX = {"s2", "hls", "swe"}, 1200
 MIN_DAYS = 10                    # un mes se publica si tiene al menos 10 dias con mosaico
 MIN_CLEAR = 3                    # SCI mensual solo donde hubo >= 3 dias despejados
@@ -125,7 +130,7 @@ def q_sci(sci):
 
 def q_swe(v):
     idx = np.zeros(v.shape, "uint8")
-    ok = np.isfinite(v)
+    ok = np.isfinite(v) & (v >= SWE_VIS_MIN)
     idx[ok] = np.round(np.sqrt(np.clip(v[ok], 0, SWE_VMAX) / SWE_VMAX) * (N_SWE - 1)).astype("uint8") + 1
     return idx
 
@@ -276,7 +281,7 @@ def basin_grid(code, res_base, max_px=3600):
 
 # ------------------------------------------------------------------------------------------- SWE
 def swe_items():
-    """Solo el producto adoptado, y solo entre enero de 2025 y noviembre de 2026."""
+    """Solo el producto adoptado, entre SWE_FROM y SWE_TO, sin los mapas historicos con huecos de ERA5."""
     out = {}
     if not SWE_DIR.exists():
         return out
@@ -294,9 +299,11 @@ def swe_items():
                 continue
             f5 = d / f.name.replace("_swe_mm", "_500m_swe_mm")
             st = f.stat()
+            if ym < "2025-01" and m.group(1) not in SWE_SIN_HUECOS and st.st_mtime < SWE_FIX:
+                continue
             if not f5.exists() or now - st.st_mtime < 180 or now - f5.stat().st_mtime < 180:
                 continue
-            out[(m.group(1), ym)] = (f, f5, f"{st.st_mtime:.0f}|{st.st_size}")
+            out[(m.group(1), ym)] = (f, f5, f"{st.st_mtime:.0f}|{st.st_size}|vis{SWE_VIS_MIN:g}")
     return out
 
 
@@ -597,7 +604,10 @@ def ensamblar():
     def month_union(kind):
         return sorted({m for c in layers[kind] for m in layers[kind][c]["months"]})
 
-    sw_m = [f"{y}-{m:02d}" for y, m in month_range(2025, 1, 2026, 11)]
+    sw_u = month_union("swe")                    # eje continuo entre el primer y el ultimo mes publicado
+    sw_m = [f"{y}-{m:02d}" for y, m in month_range(int(sw_u[0][:4]), int(sw_u[0][5:]), int(sw_u[-1][:4]), int(sw_u[-1][5:]))]
+    MES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+    sw_txt = " – ".join(f"{MES[int(m[5:]) - 1]} {m[:4]}" for m in (sw_m[0], sw_m[-1]))
     hl_m, s2_m = month_union("hls"), month_union("s2")
     sci_prod = {"unit": "%", "vmax": 100, "levels": N_SCI, "pal": css(pal_sci()), "scale": "lin", "title": "Cobertura de nieve (SCI)"}
     P = {"generado": datetime.now().strftime("%Y-%m-%d %H:%M"), "bounds": Bs["bounds"], "months": months, "basins": basins, "layers": layers,
@@ -608,7 +618,7 @@ def ensamblar():
                        "pal": css(pal_sci(piso=True)), "scale": "lin", "title": "Cobertura de nieve (SCI)"},
              "s2": {"label": "Sentinel-2", "sub": "20 m · cobertura de nieve", "scope": "six", "months": s2_m, **sci_prod},
              "hls": {"label": "HLSS30", "sub": "30 m · Landsat + Sentinel-2", "scope": "six", "months": hl_m, **sci_prod},
-             "swe": {"label": "SWE", "sub": "ene 2025 – nov 2026 · 10 m", "scope": "six", "months": sw_m, "unit": "mm", "vmax": SWE_VMAX, "levels": N_SWE,
+             "swe": {"label": "SWE", "sub": f"{sw_txt} · 10 m", "scope": "six", "months": sw_m, "unit": "mm", "vmax": SWE_VMAX, "levels": N_SWE,
                      "pal": css(pal_swe()), "scale": "sqrt", "title": "Equivalente en agua de nieve"},
          }}
     jsw("meta.js", "PLAT", P)

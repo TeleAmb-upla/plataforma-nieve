@@ -24,7 +24,7 @@ const INFO = {
   hls: {title: 'Cobertura de nieve · HLSS30', res: '30 m', sat: 'Landsat y Sentinel-2 armonizados', area: '6 cuencas de alta resolución',
     desc: 'Cobertura de nieve combinando Landsat y Sentinel-2, en las seis cuencas de estudio.'},
   swe: {title: 'Agua en la nieve (SWE)', res: '10 m (mostrado a 100 m)', sat: 'Sentinel-1, VIIRS y ERA5', area: '6 cuencas de alta resolución',
-    desc: 'Cuánta agua hay guardada en la nieve: los milímetros de agua que se liberarían si toda la nieve se derritiera.'}
+    desc: 'Cuánta agua hay guardada en la nieve: los milímetros de agua que se liberarían si toda la nieve se derritiera. El mapa muestra SWE desde 5 mm.'}
 };
 
 /* ------------------------------------------------------------ utilidades de tiempo */
@@ -44,7 +44,7 @@ function fillBasinSel() {
   sel.value = state.basin || '';
 }
 function months(p) {
-  if (p === 'swe') return PR.swe.months;   // ene 2025 – nov 2026
+  if (p === 'swe') return PR.swe.months;   // rango publicado, segun pipeline/actualizar.py
   if (PR[p].scope !== 'all' && state.basin && P.layers[p] && P.layers[p][state.basin]) return P.layers[p][state.basin].months;
   return PR[p].months;
 }
@@ -124,14 +124,14 @@ const LITE = new Set(['s2', 'hls', 'swe']);
 // GitHub Pages bloquea la IP si se piden muchas imágenes grandes seguidas: en «Todas» y al reproducir se usa la versión liviana
 function layerUrl(p, c, ym) {
   const lite = LITE.has(p) && (!state.basin || timer);
-  return `layers/${p}/${lite ? 'lite/' : ''}${c}_${ym}.webp`;
+  return `layers/${p}/${lite ? 'lite/' : ''}${c}_${ym}.webp?v=${encodeURIComponent(P.generado || '')}`;
 }
 function layerList(ym = state.ym) {
   const p = state.prod;
   let entries = Object.entries(P.layers[p] || {}).filter(([, ly]) => ly.months.includes(ym));
   if (state.basin) entries = entries.filter(([c]) => c === state.basin);   // una cuenca: solo su imagen
   if (entries.length) return entries.map(([c, ly]) => ({url: layerUrl(p, c, ym), b: ly.bounds, code: c}));
-  if (PR[p].scope === 'all' && months(p).includes(ym)) return [{url: `layers/${p}/${ym}.webp`, b: P.bounds, code: null}];
+  if (PR[p].scope === 'all' && months(p).includes(ym)) return [{url: `layers/${p}/${ym}.webp?v=${encodeURIComponent(P.generado || '')}`, b: P.bounds, code: null}];
   return [];
 }
 let layersReady = Promise.resolve();
@@ -338,7 +338,7 @@ function setProd(p) {
   $('#prodFacts').innerHTML = `<dl class="facts"><dt>Período</dt><dd>${mlab(L2[0])} – ${mlab(L2[L2.length - 1])}</dd>
     <dt>Detalle</dt><dd>${inf.res || ''}</dd><dt>Área</dt><dd>${inf.area || ''}</dd><dt>Fuente</dt><dd>${inf.sat || ''}</dd></dl>`;
   $('#legTitle').textContent = (p === 'swe' ? 'Agua en la nieve' : 'Cobertura de nieve') + ' (' + PR[p].unit + ')';
-  $('#legNote').textContent = (p === 'viirs' || p === 'modis') ? 'Gris: sin nieve. Sin color: fuera de las cuencas.' : 'Sin color: fuera de la cuenca o sin dato.';
+  $('#legNote').textContent = (p === 'viirs' || p === 'modis') ? 'Gris: sin nieve. Sin color: fuera de las cuencas.' : (p === 'swe' ? 'Sin color: fuera de la cuenca, sin dato o SWE menor a 5 mm.' : 'Sin color: fuera de la cuenca o sin dato.');
   buildLegend(); restyleBasins(); refreshMonth(true);
 }
 function selectBasin(code, zoom) {
@@ -444,7 +444,8 @@ function resumenKpis() {
     const vol = rows.reduce((a, r) => a + r.vol_hm3, 0), area = rows.reduce((a, r) => a + r.area_nieve, 0);
     const mean = rows.reduce((a, r) => a + r.mean, 0) / rows.length;
     return `<div class="kpis"><div class="kpi"><b>${fmt(vol, 0)}</b><small>Volumen, hm³</small></div><div class="kpi"><b>${fmt(mean, 0)}</b><small>SWE medio, mm</small></div>
-      <div class="kpi"><b>${fmt(area, 0)}</b><small>Área con nieve, km²</small></div></div>`;
+      <div class="kpi"><b>${fmt(area, 0)}</b><small>Área con nieve, km²</small></div></div>
+      <div class="meta">Calculado con ${rows.length} de ${productBasins(p).length} cuencas con dato este mes.</div>`;
   }
   const sci = rows.reduce((a, r) => a + r.sci, 0) / rows.length, cov = rows.reduce((a, r) => a + (r.cobertura || 0), 0) / rows.length;
   return `<div class="kpis"><div class="kpi"><b>${fmt(sci)} %</b><small>Cobertura de nieve</small></div><div class="kpi"><b>${rows.length} de ${productBasins(p).length}</b><small>Cuencas con dato</small></div>
@@ -501,7 +502,7 @@ function renderCuenca(el) {
     climSet(S.clim.basin[b.id].viirs)], {unit: '%', min: 0});
   if (S.swe[b.code]) {
     el.insertAdjacentHTML('beforeend', chartBox('c2', 'SWE medio, mm'));
-    const sweAxis = months('swe');
+    const sweIni = Object.keys(S.swe[b.code]).sort()[0], sweAxis = months('swe').filter(m => m >= sweIni);   // eje desde el primer mes de la cuenca
     mkChart($('#c2'), sweAxis, [{label: 'SWE', color: '#6a2f9e', data: sweAxis.map(m => S.swe[b.code][m] ? S.swe[b.code][m].mean : null)}], {unit: 'mm', min: 0, d: 0, full: true});
   }
   if (S.s2 && S.s2[b.code]) {
